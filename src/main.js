@@ -2,6 +2,7 @@ import { Decimal } from './domain/decimal.js';
 import { currentTehranInput, decimalInput, formatted, inputDay, jalaliInput, localTehranTime, solar, toEnglish } from './domain/format.js';
 import { parseMarketCsv, sourceLink } from './domain/market.js';
 import { assetCatalog, emptySnapshot, entryNames, findAsset, currencyNames } from './domain/model.js';
+import { loadArchive } from './domain/archive.js';
 import { evaluateTrial, rsi, testStrategy } from './domain/research.js';
 import { action, assetOptions, drawChart, escape, nav, routes, status } from './components/ui.js';
 import { views } from './components/views.js';
@@ -17,10 +18,13 @@ const notice = root.querySelector('#notice');
 const state = {
     snapshot: emptySnapshot, mode: 'local', email: '', cloudReady: false,
     chartAsset: 'foolad', series: null, book: 'real', backtest: null, saving: false, more: false,
+    archive: { selected: null, loading: false, error: '', data: null },
 };
 let store = localStore;
 let cloud;
 let chartRequest = 0;
+let archiveRequest = 0;
+const archiveCache = new Map();
 let snapshotRequest = 0;
 let toastTimer;
 let installPrompt;
@@ -81,6 +85,8 @@ function paint() {
             chart.setAttribute('aria-label', `قیمت پایانی ${asset.symbol}، ${price} در ${solar(last.day)}`);
         }
     }
+    const archive = document.querySelector('#archive-chart');
+    if (archive && state.archive.data) drawChart(archive, state.archive.data.points);
     const result = document.querySelector('#backtest-chart');
     if (result && state.backtest) drawChart(result, state.backtest.curve);
 }
@@ -97,6 +103,23 @@ async function refreshChart() {
     } catch (error) {
         if (generation === chartRequest) announce(readableError(error), true);
     }
+}
+
+async function showArchive(id) {
+    const request = ++archiveRequest;
+    state.archive = { selected: id, loading: true, error: '', data: null };
+    render();
+    let data = null;
+    let error = '';
+    try {
+        data = archiveCache.get(id) ?? await loadArchive(id);
+        archiveCache.set(id, data);
+    } catch (problem) {
+        error = readableError(problem);
+    }
+    if (request !== archiveRequest) return;
+    state.archive = { selected: id, loading: false, error, data };
+    if (getRoute() === 'markets') render();
 }
 
 async function reload(resetChart = false) {
@@ -361,6 +384,7 @@ const handlers = {
     reverse: (key) => recordModal(key, 'reversal'),
     settle: (key) => recordModal(key, 'settlement'),
     evaluate,
+    'show-archive': showArchive,
     close: () => { if (!state.saving) modal.close(); },
     book: (key) => { state.book = key; render(); },
     more: () => { state.more = !state.more; render(); },

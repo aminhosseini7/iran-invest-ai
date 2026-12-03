@@ -220,3 +220,34 @@ summary { color: var(--accent); cursor: pointer; font-size: 12px; }
 @media (max-width: 375px) {
     .field-grid { grid-template-columns: minmax(0,1fr); }
 }
+.archive-tabs, .archive-links {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 14px;
+}
+.archive-tabs { margin-bottom: 10px; }
+.archive-tabs button[aria-pressed='true'] {
+    background: var(--accent-soft);
+    border-color: var(--accent);
+    color: var(--accent);
+    font-weight: 700;
+}
+.archive-summary {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 8px 15px;
+    padding: 8px 0;
+}
+.archive-summary small {
+    display: block;
+    color: var(--muted);
+    font-size: 11px;
+}
+.archive-links {
+    border-top: 1px solid var(--line);
+    margin-top: 10px;
+    padding-top: 8px;
+    font-size: 11px;
+}

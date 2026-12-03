@@ -1,0 +1,43 @@
+{
+  "foolad": {
+    "file": "foolad-plos-2025-10-22.csv",
+    "observations": 1678,
+    "first": "2018-10-22",
+    "last": "2025-10-22",
+    "sha256": "a7d0356d9ea28e99dc0f262f15fc4e81407301ec70410b2731e2a592bb9f3afc",
+    "name": "فولاد مبارکه اصفهان",
+    "symbol": "فولاد",
+    "unit": "مقدار گزارش‌شده",
+    "publisher": "Amini, Javadi & Soleimani-damaneh · PLOS One",
+    "sourceUrl": "https://doi.org/10.1371/journal.pone.0342593.s001",
+    "sourceMember": "close price-case study II.csv",
+    "sourceColumn": "S*Mobarakeh Steel",
+    "sourceArchiveSha256": "6c637e548dbba578faccbefdcc7a572612af51bedb36042dcf06022a51de4b7c",
+    "license": "CC BY 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+    "limitations": "بایگانی پژوهشی قیمت پایانی. فایل منبع واحد پول، وضعیت تعدیل و زمان انتشار هر مشاهده را مشخص نکرده است.",
+    "transformation": "ستون فولاد از پیوست پژوهش استخراج و بر اساس تاریخ مرتب شده است. مقدارهای قیمت عیناً حفظ شده‌اند."
+  },
+  "tedpix": {
+    "file": "tedpix-farmaanaa-2026-09-14.csv",
+    "observations": 300,
+    "first": "2025-06-15",
+    "last": "2026-09-14",
+    "sha256": "a3c1109a2356585ddb61f1f9aca29765491f1a185a1bb8ed3772c1bcec256d62",
+    "name": "شاخص کل بورس تهران",
+    "symbol": "TEDPIX",
+    "unit": "واحد شاخص",
+    "publisher": "فرمانا، بر پایهٔ دادهٔ TSETMC",
+    "sourceUrl": "https://huggingface.co/datasets/Farmaanaa/iran_tedpix_stock_index_daily",
+    "sourceRevision": "347829da593c0d4acfc298ea43a3190fcc706a42",
+    "sourceConfig": "mart",
+    "sourceRowRange": [
+      3984,
+      4283
+    ],
+    "license": "CC BY 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+    "limitations": "عدد پایانی تاریخی شاخص. زمان انتشار هر مشاهده در نسخهٔ منبع درج نشده است.",
+    "transformation": "۳۰۰ مشاهدهٔ پایانی از ستون پایانی جدول فرمانا جدا شده‌اند. عددهای شاخص عیناً حفظ شده‌اند."
+  }
+}

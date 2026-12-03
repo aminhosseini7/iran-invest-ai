@@ -2,6 +2,7 @@ import { formatted, money, solar } from '../domain/format.js';
 import { valuePortfolio } from '../domain/market.js';
 import { assetCatalog, findAsset, marketNames } from '../domain/model.js';
 import { newsTopic } from '../domain/research.js';
+import { archiveChoices } from '../domain/archive.js';
 import { action, assetOptions, empty, escape, ledgerTable, marketTable, metric, panel, positionTable, signalList, status } from './ui.js';
 
 const pageHead = (title, note = '', controls = '') => `<div class="page-head"><div><h1>${title}</h1>${note ? `<p>${note}</p>` : ''}</div>${controls ? `<div class="page-actions">${controls}</div>` : ''}</div>`;
@@ -43,8 +44,31 @@ export function homeView(state) {
         </div>`;
 }
 
+function archivePanel(state) {
+    const { selected, loading, error, data } = state.archive;
+    const buttons = Object.entries(archiveChoices).map(([id, label]) =>
+        `<button type="button" class="button subtle" data-action="show-archive" data-key="${id}" aria-pressed="${selected === id}">${label}</button>`
+    ).join('');
+    const content = loading ? '<p class="hint" role="status">در حال باز کردن آرشیو…</p>' :
+        error ? `<p class="error" role="alert">${escape(error)}</p>` :
+        data ? `<div class="archive-summary">
+          <div><strong>${escape(data.name)}</strong><small>${count(data.observations)} مشاهده · ${solar(data.first)} تا ${solar(data.last)}</small></div>
+          <div><strong>${formatted(data.points.at(-1).value, 4)}</strong><small>${escape(data.unit)} · آخرین مقدار بایگانی</small></div>
+        </div><canvas id="archive-chart" class="chart" role="img" aria-label="نمودار تاریخی ${escape(data.name)}"></canvas>
+        <p class="hint">${escape(data.limitations)}</p>
+        <div class="archive-links">
+            <a href="${escape(data.sourceUrl)}" rel="noopener noreferrer" target="_blank">منبع · ${escape(data.publisher)}</a>
+            <a href="${escape(data.licenseUrl)}" rel="noopener noreferrer" target="_blank">${escape(data.license)}</a>
+            <a href="${escape(data.fileUrl)}" download>دانلود CSV آرشیوی</a>
+        </div>` : '';
+    return panel('آرشیو بورس ایران',
+        `<div class="archive-tabs" aria-label="سری‌های تاریخی">${buttons}</div>${content || '<p class="hint">برای دیدن قیمت پایانی تاریخی، یک سری را انتخاب کنید.</p>'}`,
+        status('دادهٔ تاریخی', 'amber'), 'archive-panel');
+}
+
 export function marketsView(state) {
     return pageHead('بازارها', 'قیمت پایان‌روز، منبع و زمان داده', action('import', 'ورود دادهٔ CSV', 'button primary')) +
+        archivePanel(state) +
         panel('جست‌وجوی دارایی', `<div class="filters">
             <label><span class="sr-only">نماد یا نام دارایی</span><input id="market-search" type="search" placeholder="نماد یا نام دارایی" autocomplete="off"></label>
             <label><span class="sr-only">فیلتر گروه بازار</span><select id="market-filter"><option value="">همهٔ گروه‌ها</option>
