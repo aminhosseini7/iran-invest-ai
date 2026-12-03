@@ -1,9 +1,11 @@
 import { formatted, money, solar } from '../domain/format.js';
-import { valuePortfolio } from '../domain/market.js';
+import { portfolioRisk, valuePortfolio } from '../domain/market.js';
 import { assetCatalog, findAsset, marketNames } from '../domain/model.js';
 import { newsTopic } from '../domain/research.js';
 import { archiveChoices } from '../domain/archive.js';
 import { action, assetOptions, empty, escape, ledgerTable, marketTable, metric, panel, positionTable, signalList, status } from './ui.js';
+import { cloudHealth, evaluationSummary, inboxContent, operationsSettings } from './operations.js';
+import { fundamentalsPanel } from './fundamentals.js';
 
 const pageHead = (title, note = '', controls = '') => `<div class="page-head"><div><h1>${title}</h1>${note ? `<p>${note}</p>` : ''}</div>${controls ? `<div class="page-actions">${controls}</div>` : ''}</div>`;
 const count = (value) => formatted(value);
@@ -73,12 +75,13 @@ export function marketsView(state) {
             <label><span class="sr-only">نماد یا نام دارایی</span><input id="market-search" type="search" placeholder="نماد یا نام دارایی" autocomplete="off"></label>
             <label><span class="sr-only">فیلتر گروه بازار</span><select id="market-filter"><option value="">همهٔ گروه‌ها</option>
             ${Object.entries(marketNames).map(([id, name]) => `<option value="${id}">${name}</option>`).join('')}</select></label>
-        </div>${marketTable(assetCatalog, state.snapshot.marks, true, 'market-table')}<p class="hint" id="no-markets" hidden>دارایی مطابق جست‌وجو پیدا نشد.</p>`) + chartBlock(state);
+        </div>${marketTable(assetCatalog, state.snapshot.marks, true, 'market-table')}<p class="hint" id="no-markets" hidden>دارایی مطابق جست‌وجو پیدا نشد.</p>`) + chartBlock(state) + fundamentalsPanel(state);
 }
 
 export function portfolioView(state) {
     const book = state.snapshot[state.book];
     const value = valuePortfolio(book, state.snapshot.marks);
+    const risk = portfolioRisk(book, state.snapshot.marks, state.snapshot.assumptions);
     return pageHead('پرتفوی', 'دفتر ثبت دارایی، گردش نقد و تسویه', action('record', 'ثبت گردش مالی', 'button primary')) +
         `<div class="segmented" aria-label="نوع سبد">${action('book', 'سبد واقعی', `segment ${state.book === 'real' ? 'selected' : ''}`, 'real')}
         ${action('book', 'سبد آزمایشی', `segment ${state.book === 'paper' ? 'selected' : ''}`, 'paper')}</div>
@@ -90,13 +93,21 @@ export function portfolioView(state) {
             value.old ? 'بر مبنای قیمت مرجع قدیمی یا بدون زمان' : value.missing ? 'قیمت یک یا چند دارایی در دسترس نیست' : '')}
         </div>` +
         panel('دارایی‌های سبد', positionTable(book, state.snapshot.marks)) +
+        (risk ? panel('نقدینگی و تمرکز سبد', `<dl class="stats">
+            <div><dt>سهم نقد قابل استفاده</dt><dd>${formatted(risk.cash, 2)}٪</dd></div>
+            <div><dt>بزرگ‌ترین موقعیت ${escape(findAsset(risk.largest?.assetId)?.symbol || '')}</dt>
+                <dd>${risk.largest ? formatted(risk.largest.share, 2) + '٪' : '—'}</dd></div>
+            <div><dt>ذخیرهٔ نقد بر اساس تنظیمات</dt><dd>${risk.lowCash === null ? 'سقف تنظیم نشده' : risk.lowCash ? 'کمتر از حد تنظیم‌شده' : 'در حد تنظیم‌شده'}</dd></div>
+            <div><dt>دارایی بالاتر از سقف تخصیص</dt><dd>${risk.excess === null ? 'سقف تنظیم نشده' : count(risk.excess)}</dd></div></dl>
+            ${risk.old ? '<p class="hint">برخی قیمت‌های مرجع قدیمی‌اند یا زمان انتشار ندارند.</p>' : ''}`)
+            : Object.keys(book.positions).length ? panel('نقدینگی و تمرکز سبد', '<p class="hint">برای برآورد تمرکز، قیمت خام همهٔ دارایی‌های سبد لازم است.</p>') : '') +
         panel('دفتر ثبت', ledgerTable(book.entries), status('حداکثر ۲۰۰ ثبت اخیر'));
 }
 
 export function signalsView(state) {
     return pageHead('سیگنال‌ها', 'سوابق و تصمیم‌های آزمایشی', action('check', 'بررسی سیگنال', 'button primary')) +
-        `<div class="inline-notice">پذیرش یک سیگنال فقط تصمیم شما را ثبت می‌کند. گردش سبد آزمایشی از صفحهٔ پرتفوی ثبت می‌شود.</div>` +
-        panel('تاریخچهٔ سیگنال', signalList(state.snapshot.signals));
+        `<div class="inline-notice">پذیرش، تصمیم شما را ثبت می‌کند. برای ثبت معامله‌ای که انجام داده‌اید از «ثبت اجرای معامله» یا دفتر پرتفوی استفاده کنید.</div>` +
+        panel('تاریخچهٔ سیگنال', signalList(state.snapshot.signals, false, !!state.report));
 }
 
 export function performanceView(state) {
@@ -112,12 +123,13 @@ export function performanceView(state) {
     };
     return pageHead('عملکرد', 'مقایسهٔ حسابداری دو سبد با آخرین قیمت مرجع') +
         `<div class="two-col">${panelFor(real, 'سبد واقعی')}${panelFor(paper, 'سبد آزمایشی')}</div>` +
-        panel('ارزیابی مستقل سیگنال‌ها', signalList(signals));
+        evaluationSummary(state) +
+        panel('ارزیابی مستقل سیگنال‌ها', signalList(signals, false, !!state.report));
 }
 
 export function newsView(state) {
     return pageHead('اخبار', 'مرور اخبار فارسی و انگلیسی با پیوند منبع', action('news-add', 'ثبت خبر', 'button primary')) +
-        panel('اخبار ثبت‌شده', listNews(state.snapshot.news, false));
+        panel('اخبار ثبت‌شده', listNews(state.snapshot.news, false), '<a class="quiet-link" href="#health">سلامت دریافت خبر</a>');
 }
 
 export function backtestView(state) {
@@ -131,6 +143,7 @@ export function backtestView(state) {
             <label>از تاریخ شمسی<input name="from" dir="ltr" placeholder="۱۴۰۴/۰۱/۰۱" required></label>
             <label>تا تاریخ شمسی<input name="to" dir="ltr" placeholder="۱۴۰۵/۰۱/۰۱" required></label>
             <label>سرمایهٔ آغازین (تومان)<input name="cash" inputmode="decimal" dir="ltr" required></label>
+            <label>آزمون دوره‌ای<select name="windows"><option value="no">یک بازه</option><option value="yes">بازهٔ کامل و سه دورهٔ جداگانه</option></select></label>
             <div class="field-wide"><button class="button primary">اجرای آزمون</button> <a href="#settings">فرض‌های هزینه و ریسک</a></div>
             <p class="error field-wide" role="alert" hidden></p></form>` :
             empty('تاریخچهٔ کافی نیست', 'برای شروع، فایل قیمت خام با دادهٔ جلسه، حجم و زمان انتشار وارد کنید.', action('import', 'ورود دادهٔ CSV'))) +
@@ -139,7 +152,11 @@ export function backtestView(state) {
             ${metric('حداکثر افت', formatted(result.drawdown, 2), 'درصد')}
             ${metric('تغییر قیمت دارایی', formatted(result.priceBenchmark, 2), 'درصد', 'پایانی تا پایانی، پیش از هزینه')}
             ${metric('اجراهای مدل', count(result.trades.length), 'ثبت', `${count(result.blocked)} درخواست متوقف شده`)}
-            </div>${panel('ارزش سبد در آزمون', '<canvas id="backtest-chart" class="chart" role="img" aria-label="مسیر ارزش سبد آزمایشی"></canvas><p class="hint">ارزش پایانی با موقعیت‌های باز، کارمزد و لغزش فرض‌شده. صف سفارش، تسویه و اقدامات شرکتی نیازمند دادهٔ تکمیلی‌اند.</p>')}` : '');
+            </div>${panel('ارزش سبد در آزمون', '<canvas id="backtest-chart" class="chart" role="img" aria-label="مسیر ارزش سبد آزمایشی"></canvas><p class="hint">ارزش پایانی با موقعیت‌های باز، کارمزد و لغزش فرض‌شده. صف سفارش، تسویه و اقدامات شرکتی نیازمند دادهٔ تکمیلی‌اند.</p>')}
+            ${result.windows ? panel('نتیجهٔ سه دورهٔ متوالی', `<p class="hint">هر دوره با سرمایهٔ اولیه و بدون موقعیت باز آغاز می‌شود. پارامترهای راهبرد در هر سه دوره ثابت‌اند.</p>
+                <div class="table-wrap"><table><thead><tr><th>از</th><th>تا</th><th>بازده خالص</th><th>تغییر قیمت</th><th>افت بیشینه</th><th>توقف اجرا</th></tr></thead>
+                <tbody>${result.windows.map((item) => `<tr><td>${solar(item.from)}</td><td>${solar(item.to)}</td><td><bdi>${formatted(item.net, 2)}٪</bdi></td>
+                <td><bdi>${formatted(item.benchmark, 2)}٪</bdi></td><td><bdi>${formatted(item.drawdown, 2)}٪</bdi></td><td>${formatted(item.blocked)} از ${formatted(item.attempts)}</td></tr>`).join('')}</tbody></table></div>`) : ''}` : '');
 }
 
 export function settingsView(state) {
@@ -156,17 +173,17 @@ export function settingsView(state) {
            <label>حد تخصیص برای یک نماد (٪)<input name="allocation" dir="ltr" inputmode="decimal" value="${current ? current.allocationBps / 100 : ''}" placeholder="مثلاً ۱۵"></label>
            <label>حداقل ذخیرهٔ نقد (٪)<input name="reserve" dir="ltr" inputmode="decimal" value="${current ? current.reserveBps / 100 : ''}" placeholder="مثلاً ۱۰"></label>
            <div class="field-wide"><button class="button primary">ذخیرهٔ فرض‌ها</button></div><p class="error field-wide" role="alert" hidden></p>
-         </form>`);
+         </form>`) + operationsSettings(state);
 }
 
 export function healthView(state) {
     return pageHead('سلامت سیستم', 'منبع، تازگی و وضعیت اتصال') +
         panel('اتصال و پردازش', `<dl class="stats">
+        <div><dt>نسخهٔ برنامه</dt><dd><bdi>0.2.0</bdi></dd></div>
         <div><dt>پایگاه عملیاتی</dt><dd>${state.mode === 'cloud' ? status('متصل', 'green') : status('در حال کار محلی')}</dd></div>
-        <div><dt>دریافت منابع</dt><dd>${status('ورود دستی CSV')}</dd></div>
-        <div><dt>زمان‌بندی، Push و تلگرام</dt><dd>${status('راه‌اندازی نشده', 'amber')}</dd></div>
+        <div><dt>قیمت نمادهای ایران</dt><dd>${status('ورود فایل دارای مجوز')}</dd></div>
         <div><dt>اینترنت مرورگر</dt><dd>${status(navigator.onLine ? 'در دسترس' : 'آفلاین', navigator.onLine ? 'green' : 'amber')}</dd></div>
-        </dl>`) +
+        </dl>`) + cloudHealth(state) +
         panel('منابع ثبت‌شده', state.snapshot.marks.length ?
         `<div class="list">${state.snapshot.marks.map((mark) => `<article class="news-item"><b>${escape(findAsset(mark.assetId)?.symbol)}</b>
           <a href="${escape(mark.sourceUrl)}" rel="noopener noreferrer" target="_blank">${escape(mark.sourceTitle)}</a>
@@ -176,4 +193,5 @@ export function healthView(state) {
 export const views = {
     home: homeView, markets: marketsView, portfolio: portfolioView, signals: signalsView,
     performance: performanceView, news: newsView, backtest: backtestView, settings: settingsView, health: healthView,
+    inbox: (state) => pageHead('اعلان‌ها', 'سیگنال‌ها و وضعیت منابع') + inboxContent(state),
 };

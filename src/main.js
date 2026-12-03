@@ -3,9 +3,10 @@ import { currentTehranInput, decimalInput, formatted, inputDay, jalaliInput, loc
 import { parseMarketCsv, sourceLink } from './domain/market.js';
 import { assetCatalog, emptySnapshot, entryNames, findAsset, currencyNames } from './domain/model.js';
 import { loadArchive } from './domain/archive.js';
-import { evaluateTrial, rsi, testStrategy } from './domain/research.js';
+import { checkChronologicalWindows, evaluateTrial, technicalSnapshot, testStrategy } from './domain/research.js';
 import { action, assetOptions, drawChart, escape, nav, routes, status } from './components/ui.js';
 import { views } from './components/views.js';
+import { evaluationDetail } from './components/operations.js';
 import { CloudStore, loadConfig, localStore, readableError } from './services.js';
 
 const root = document.querySelector('#root');
@@ -19,6 +20,9 @@ const state = {
     snapshot: emptySnapshot, mode: 'local', email: '', cloudReady: false,
     chartAsset: 'foolad', series: null, book: 'real', backtest: null, saving: false, more: false,
     archive: { selected: null, loading: false, error: '', data: null },
+    operations: null, report: null, cloudError: false, pushActive: false,
+    fundamentals: null,
+    canPush: 'serviceWorker' in navigator && 'Notification' in window && 'PushManager' in window,
 };
 let store = localStore;
 let cloud;
@@ -26,6 +30,9 @@ let chartRequest = 0;
 let archiveRequest = 0;
 const archiveCache = new Map();
 let snapshotRequest = 0;
+let cloudRequest = 0;
+let syncPoll;
+let syncAttempts = 0;
 let toastTimer;
 let installPrompt;
 
@@ -57,6 +64,7 @@ function render() {
         <div class="side-foot"><span class="dot"></span>${state.mode === 'cloud' ? 'فضای متصل' : 'ذخیره در این مرورگر'}</div></aside>
         <div class="workspace"><header class="topbar"><div class="mobile-brand">${brand}</div><span class="date">${solar(new Date().toISOString())}</span>
         <div class="top-actions">${status(state.mode === 'cloud' ? 'Supabase' : 'حالت محلی', state.mode === 'cloud' ? 'green' : 'muted')}
+        ${state.operations?.unread ? `<a href="#inbox" class="quiet-link" aria-label="اعلان‌های خوانده‌نشده">${formatted(state.operations.unread)} اعلان</a>` : ''}
         ${installPrompt ? action('install', 'نصب', 'text-button') : ''}${action('theme', theme === 'dark' ? 'روشن' : 'تاریک', 'icon-button')}
         <a href="#settings" class="avatar" aria-label="تنظیمات حساب">${state.mode === 'cloud' ? 'ح' : 'م'}</a></div></header>
         <main class="content" id="main-content" tabindex="-1">${views[route](state)}</main></div>
@@ -76,10 +84,12 @@ function paint() {
         if (inspected && inspected.bars.length) {
             const last = inspected.bars.at(-1);
             const asset = findAsset(inspected.assetId);
-            const strength = rsi(inspected.bars.map(({ close }) => Number(close)));
+            const technical = technicalSnapshot(inspected.bars);
             const price = formatted(last.close, 4) + ' ' + currencyNames[asset.currency];
+            const indicators = [['RSI۱۴', technical.rsi14], ['میانگین ۲۰', technical.sma20], ['میانگین ۵۰', technical.sma50],
+                ['کف ۲۰', technical.low20], ['سقف ۲۰', technical.high20], ['میانگین حجم ۲۰', technical.volume20], ['نوسان روزانه', technical.volatility20, '٪']];
             info.innerHTML = `<span>پایانی <bdi>${price}</bdi> · ${solar(last.day)}</span>
-                <span>RSI۱۴ ${strength === null ? '—' : formatted(strength.toFixed(6), 1)}</span>
+                ${indicators.filter(([, value]) => Number.isFinite(value)).map(([label, value, unit]) => `<span>${label} <bdi>${formatted(value.toFixed(6), 2)}${unit ?? ''}</bdi></span>`).join('')}
                 <a target="_blank" rel="noopener noreferrer" href="${escape(inspected.sourceUrl)}">${escape(inspected.sourceTitle)}</a>
                 <span>${last.availableAt ? 'انتشار ' + solar(last.availableAt, true) : 'زمان انتشار نامشخص'}</span>`;
             chart.setAttribute('aria-label', `قیمت پایانی ${asset.symbol}، ${price} در ${solar(last.day)}`);
@@ -131,7 +141,40 @@ async function reload(resetChart = false) {
         state.chartAsset = snapshot.marks[0].assetId;
     }
     render();
-    await refreshChart();
+    await Promise.all([refreshChart(), refreshCloud()]);
+}
+
+async function browserSubscription() {
+    if (!state.canPush) return null;
+    const registration = await navigator.serviceWorker.getRegistration();
+    return registration?.pushManager.getSubscription() ?? null;
+}
+
+async function refreshCloud() {
+    if (state.mode !== 'cloud') return;
+    const generation = ++cloudRequest;
+    const onMarkets = getRoute() === 'markets';
+    const [operations, research, subscription, fundamentals] = await Promise.allSettled([
+        store.execute('invest_cloud_status'), store.execute('invest_signal_report'), browserSubscription(),
+        onMarkets ? store.execute('invest_fundamentals') : null,
+    ]);
+    if (generation !== cloudRequest || state.mode !== 'cloud') return;
+    state.cloudError = operations.status === 'rejected';
+    if (operations.status === 'fulfilled') state.operations = operations.value;
+    if (research.status === 'fulfilled') state.report = research.value;
+    state.pushActive = subscription.status === 'fulfilled' && !!subscription.value;
+    if (onMarkets && fundamentals.status === 'fulfilled') state.fundamentals = fundamentals.value;
+    if (['settings','health','inbox','performance','signals','markets'].includes(getRoute())) render();
+}
+
+function pollSync() {
+    clearTimeout(syncPoll);
+    if (state.mode !== 'cloud' || ++syncAttempts > 18) return;
+    syncPoll = setTimeout(async () => {
+        await refreshCloud();
+        if (state.operations?.run?.status === 'queued' || state.operations?.run?.status === 'running') pollSync();
+        else if (state.mode === 'cloud') await reload().catch((error) => announce(readableError(error), true));
+    }, 3500);
 }
 
 function openModal(title, html) {
@@ -140,9 +183,9 @@ function openModal(title, html) {
 }
 
 const finishForm = (label) => `<div class="field-wide"><button class="button primary">${label}</button></div><p class="error field-wide" role="alert" hidden></p>`;
-function dateFields() {
+function dateFields(seconds = false) {
     return `<label>تاریخ شمسی<input name="day" dir="ltr" value="${jalaliInput()}" required></label>
-        <label>ساعت تهران<input name="time" type="time" required value="${currentTehranInput().split('T')[1]}"></label>`;
+        <label>ساعت تهران<input name="time" type="time" ${seconds ? 'step="1"' : ''} required value="${currentTehranInput(seconds).split('T')[1]}"></label>`;
 }
 const irAssets = assetCatalog.filter((asset) => asset.currency === 'IRR');
 
@@ -199,6 +242,47 @@ function signalModal() {
         <label class="field-wide">دارایی<select name="asset">${assetOptions(assetCatalog.filter((asset) => asset.tradeable), state.chartAsset)}</select></label>
         <p class="hint field-wide">کنترل تازگی، سابقهٔ قیمت، فرض‌های ثبت‌شده و موجودی سبد آزمایشی پیش از صدور انجام می‌شود.</p>
         ${finishForm('بررسی داده و راهبرد')}</form>`);
+}
+
+function signalFillModal(id) {
+    const signal = state.snapshot.signals.find((item) => item.id === id);
+    if (!signal) return;
+    openModal('ثبت اجرای معامله', `<form data-form="link-fill" class="field-grid" novalidate>
+        <input type="hidden" name="signal" value="${escape(signal.id)}">
+        <p class="hint field-wide">${escape(findAsset(signal.assetId)?.symbol)} · ${signal.side === 'buy' ? 'خرید' : 'فروش'} · مقدار پیشنهادی ${formatted(signal.quantity, 6)}</p>
+        <label>سبد<select name="book"><option value="real">واقعی</option><option value="paper">آزمایشی</option></select></label>
+        ${dateFields(true)}
+        <label>مقدار اجراشده<input name="quantity" inputmode="decimal" dir="ltr"></label>
+        <label>قیمتِ واحد (تومان)<input name="price" inputmode="decimal" dir="ltr"></label>
+        <label>کارمزد (تومان)<input name="fee" inputmode="decimal" dir="ltr" value="0"></label>
+        ${signal.side === 'sell' ? '<label class="check field-wide"><input name="settled" type="checkbox">وجه فروش تسویه شده است</label>' : ''}
+        <label class="field-wide">یادداشت یا شناسهٔ سفارش<input name="note" maxlength="500"></label>
+        ${finishForm('ثبت در دفتر')}
+        </form>`);
+}
+
+function fundamentalModal() {
+    openModal('ثبت گزارش بنیادی', `<form data-form="fundamental" class="field-grid" novalidate>
+        <label>دارایی<select name="asset" data-select="fundamental-asset">${assetOptions(assetCatalog.filter((asset) => asset.tradeable), state.chartAsset)}</select></label>
+        <label>تاریخ مبنای گزارش<input name="day" dir="ltr" value="${jalaliInput()}" required></label>
+        <label>تاریخ انتشار<input name="published" dir="ltr" value="${jalaliInput()}" required></label>
+        <label data-fundamental="equity">سود ۱۲ماههٔ هر سهم (ریال)<input name="eps" dir="ltr" inputmode="decimal"></label>
+        <label data-fundamental="equity">ارزش دفتری هر سهم (ریال)<input name="book" dir="ltr" inputmode="decimal"></label>
+        <label data-fundamental="gold fixed">ارزش خالص هر واحد (ریال)<input name="nav" dir="ltr" inputmode="decimal"></label>
+        <label data-fundamental="fixed">بازده یک‌سالهٔ گزارش‌شده (٪)<input name="return" dir="ltr" inputmode="decimal"></label>
+        <label>نام گزارش یا ناشر<input name="title" maxlength="120" required></label>
+        <label class="field-wide">نشانی گزارش<input name="url" type="url" dir="ltr" required></label>
+        ${finishForm('ثبت سند و ارقام')}
+        </form>`);
+    showFundamentalFields();
+}
+
+function showFundamentalFields() {
+    const asset = findAsset(modal.querySelector('[name="asset"]')?.value);
+    for (const label of modal.querySelectorAll('[data-fundamental]')) {
+        label.hidden = !label.dataset.fundamental.split(' ').includes(asset?.market);
+        label.querySelector('input').disabled = label.hidden;
+    }
 }
 
 function newsModal() {
@@ -271,6 +355,7 @@ const signalMessages = {
     quality: 'حداقل ۵۱ جلسهٔ دارای وضعیت باز، حجم و زمان معتبر لازم است.',
     no_cross: 'شرط تقاطع امروز برقرار نیست.',
     budget: 'نقد، موجودی یا حد حجم در سبد آزمایشی کافی نیست.',
+    paused: 'توقف صدور سیگنال در تنظیمات ابری فعال است.',
 };
 
 function bounded(input, label, min, max, percent = false) {
@@ -282,6 +367,45 @@ function bounded(input, label, min, max, percent = false) {
 const submissions = {
     record,
     import: loadImport,
+    async fundamental(form, element) {
+        const optional = (name, label, signed) => {
+            const raw = form.get(name)?.trim();
+            return raw ? decimalInput(raw, label, { zero: signed, negative: signed }) : null;
+        };
+        const title = form.get('title').trim();
+        if (title.length < 2) throw new Error('نام گزارش یا ناشر را وارد کنید.');
+        await store.execute('invest_save_fundamental', {
+            p_id: element.dataset.requestId ||= crypto.randomUUID(), p_asset: form.get('asset'),
+            p_day: inputDay(form.get('day')), p_published: inputDay(form.get('published')),
+            p_eps: optional('eps', 'سود هر سهم', true), p_book: optional('book', 'ارزش دفتری', true),
+            p_nav: optional('nav', 'ارزش خالص واحد', false), p_return: optional('return', 'بازده سالانه', true),
+            p_title: title, p_url: sourceLink(form.get('url')),
+        });
+        modal.close();
+        await refreshCloud();
+        announce('ارقام و سند گزارش ثبت شد.');
+    },
+    async 'link-fill'(form, element) {
+        await store.execute('invest_record_signal_fill', {
+            p_id: element.dataset.requestId ||= crypto.randomUUID(), p_signal: form.get('signal'),
+            p_book: form.get('book'), p_at: recordTime(form),
+            p_quantity: decimalInput(form.get('quantity'), 'مقدار'),
+            p_price: rial(form.get('price'), 'قیمت', { places: 6 }),
+            p_fee: rial(form.get('fee'), 'کارمزد', { zero: true, places: 2 }),
+            p_settled: form.get('settled') === 'on', p_note: form.get('note') || '',
+        });
+        modal.close();
+        await reload();
+        announce('اجرای ثبت‌شده به سیگنال پیوند خورد.');
+    },
+    async 'cloud-settings'(form) {
+        await store.execute('invest_cloud_settings', {
+            p_automatic: form.has('automatic'), p_auto_paper: form.has('autoPaper'),
+            p_paused: form.has('paused'), p_telegram: form.has('telegram'),
+        });
+        await refreshCloud();
+        announce('تنظیمات ابری ذخیره شد.');
+    },
     async check(form) {
         const result = await store.execute('invest_check_paper', { p_asset: form.get('asset') });
         modal.close();
@@ -320,8 +444,10 @@ const submissions = {
         if (start >= end) throw new Error('پایان بازه باید بعد از آغاز آن باشد.');
         const series = await store.execute('invest_series', { p_asset: asset.id });
         if (!series) throw new Error('داده برای دارایی انتخابی موجود نیست.');
-        state.backtest = testStrategy(series, asset, state.snapshot.assumptions,
-            rial(form.get('cash'), 'سرمایهٔ آغازین', { places: 2 }), start, end);
+        const capital = rial(form.get('cash'), 'سرمایهٔ آغازین', { places: 2 });
+        const result = testStrategy(series, asset, state.snapshot.assumptions, capital, start, end);
+        if (form.get('windows') === 'yes') result.windows = checkChronologicalWindows(series, asset, state.snapshot.assumptions, capital, start, end);
+        state.backtest = result;
         render();
         announce('آزمون تاریخی کامل شد.');
     },
@@ -332,7 +458,7 @@ const submissions = {
         catch (error) { await cloud.signOut().catch(() => undefined); throw error; }
         state.email = email; state.mode = 'cloud'; store = cloud; state.snapshot = verified;
         state.backtest = null; state.series = null;
-        modal.close(); render(); await refreshChart();
+        modal.close(); render(); await Promise.all([refreshChart(), refreshCloud()]);
         announce('به حساب پروژه متصل شدید.');
     },
 };
@@ -366,6 +492,11 @@ root.addEventListener('submit', async (event) => {
 async function evaluate(id) {
     const signal = state.snapshot.signals.find((item) => item.id === id);
     if (!signal) return;
+    if (state.report) {
+        const result = await store.execute('invest_signal_report', { p_signal: id });
+        openModal('نتیجهٔ ثبت‌شدهٔ سیگنال', evaluationDetail(result.signal));
+        return;
+    }
     const series = await store.execute('invest_series', { p_asset: signal.assetId });
     const result = evaluateTrial(signal, series);
     const note = {
@@ -378,12 +509,79 @@ async function evaluate(id) {
         <p class="hint">کارمزد و لغزش فرض‌شده لحاظ شده‌اند. برآورد فروش در مقایسه با ادامهٔ نگهداری نمایش داده می‌شود.</p>`);
 }
 
+async function syncNow(notification = false) {
+    const result = await store.execute('invest_request_sync', { p_test_notification: notification });
+    await refreshCloud();
+    const messages = {
+        queued: 'درخواست در صف ثبت شد.',
+        busy: 'یک کار در حال اجراست.',
+        cooldown: 'برای درخواست دوباره، ده دقیقه از آخرین درخواست بگذرد.',
+        endpoint_missing: 'نشانی پردازشگر در پایگاه تنظیم نشده است.',
+    };
+    announce(messages[result] ?? 'وضعیت درخواست دریافت شد.', result === 'endpoint_missing');
+    if (result === 'queued' || result === 'busy') { syncAttempts = 0; pollSync(); }
+}
+
+async function enablePush() {
+    if (!state.canPush || !state.operations?.pushKey) throw new Error('PUSH_NOT_READY');
+    if (await Notification.requestPermission() !== 'granted') throw new Error('اجازهٔ نمایش اعلان را در تنظیمات همین سایت فعال کنید.');
+    const registration = await navigator.serviceWorker.getRegistration();
+    if (!registration?.active) throw new Error('مرورگر هنوز آماده نیست. پس از تازه‌سازی دوباره امتحان کنید.');
+    const binary = atob(state.operations.pushKey.replace(/-/g, '+').replace(/_/g, '/') + '=');
+    const key = Uint8Array.from(binary, (char) => char.charCodeAt(0));
+    const existing = await registration.pushManager.getSubscription();
+    const subscription = existing ?? await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+    try { await store.execute('invest_register_push', { p_endpoint: subscription.endpoint, p_enabled: true }); }
+    catch (error) {
+        if (!existing) await subscription.unsubscribe().catch(() => undefined);
+        throw error;
+    }
+    await refreshCloud();
+    announce('اعلان این مرورگر فعال شد.');
+}
+
+async function disablePush() {
+    const subscription = await browserSubscription();
+    if (!subscription) return;
+    await store.execute('invest_register_push', { p_endpoint: subscription.endpoint, p_enabled: false });
+    await subscription.unsubscribe();
+}
+
 const handlers = {
     record: () => recordModal(),
     import: importModal, check: signalModal, 'news-add': newsModal, signin: signInModal,
     reverse: (key) => recordModal(key, 'reversal'),
     settle: (key) => recordModal(key, 'settlement'),
     evaluate,
+    'link-fill': signalFillModal,
+    'fundamental-add': fundamentalModal,
+    'sync-now': () => syncNow(),
+    'notify-test': () => syncNow(true),
+    'cloud-refresh': () => reload(),
+    'push-enable': enablePush,
+    'push-disable': async () => { await disablePush(); await refreshCloud(); announce('اعلان این مرورگر غیرفعال شد.'); },
+    'export-workspace': async () => {
+        const data = await store.execute('invest_export_workspace');
+        if (state.mode !== 'cloud' || data?.format !== 'iran-invest-workspace-v1') return;
+        const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.download = 'Iran-Invest-Account-' + data.exportedAt.slice(0, 10) + '.json';
+        link.href = url;
+        document.body.append(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    },
+    'refresh-evaluations': async () => {
+        const count = await store.execute('invest_refresh_evaluations');
+        await refreshCloud();
+        announce(`${formatted(count)} نتیجهٔ تازه ذخیره شد.`);
+    },
+    'mark-notifications': async () => {
+        await store.execute('invest_mark_notifications', { p_id: null });
+        await refreshCloud();
+    },
     'show-archive': showArchive,
     close: () => { if (!state.saving) modal.close(); },
     book: (key) => { state.book = key; render(); },
@@ -404,8 +602,17 @@ const handlers = {
     async accept(id) { await decide(id, 'accepted'); },
     async reject(id) { await decide(id, 'rejected'); },
     async signout() {
-        try { await cloud.signOut(); } finally {
+        try {
+            const subscription = await browserSubscription().catch(() => null);
+            if (subscription) {
+                await disablePush().catch(() => subscription.unsubscribe().catch(() => undefined));
+            }
+            await cloud.signOut();
+        } finally {
+            clearTimeout(syncPoll);
+            cloudRequest++;
             store = localStore; state.mode = 'local'; state.email = ''; state.series = null; state.backtest = null;
+            state.operations = null; state.report = null; state.fundamentals = null; state.pushActive = false; state.cloudError = false;
             state.snapshot = emptySnapshot;
             render(); await reload(true);
         }
@@ -465,9 +672,16 @@ root.addEventListener('change', async (event) => {
         }
     }
     if (select.dataset.select === 'import-asset') fillImportCurrency();
+    if (select.dataset.select === 'fundamental-asset') showFundamentalFields();
 });
 
-window.addEventListener('hashchange', () => { state.more = false; render(); refreshChart(); window.scrollTo(0, 0); });
+window.addEventListener('hashchange', () => {
+    state.more = false;
+    render();
+    refreshChart();
+    if (['inbox','health','performance','settings','markets'].includes(getRoute())) refreshCloud();
+    window.scrollTo(0, 0);
+});
 window.addEventListener('resize', paint);
 window.addEventListener('online', () => { if (getRoute() === 'health') render(); });
 window.addEventListener('offline', () => { if (getRoute() === 'health') render(); });

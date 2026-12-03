@@ -10,7 +10,7 @@ export const assetOptions = (assets = assetCatalog, selected) => assets.map((ass
 const links = {
     home: ['⌂', 'خانه'], markets: ['◈', 'بازارها'], portfolio: ['▤', 'پرتفوی'],
     signals: ['↗', 'سیگنال‌ها'], performance: ['▥', 'عملکرد'], news: ['☷', 'اخبار'],
-    backtest: ['◷', 'بک‌تست'], settings: ['⚙', 'تنظیمات'], health: ['◉', 'سلامت سیستم'],
+    backtest: ['◷', 'بک‌تست'], inbox: ['◌', 'اعلان‌ها'], settings: ['⚙', 'تنظیمات'], health: ['◉', 'سلامت سیستم'],
 };
 export const routes = Object.keys(links);
 export const routeName = (route) => links[route][1];
@@ -95,7 +95,7 @@ export function ledgerTable(entries) {
     }).join('')}</tbody></table></div>`;
 }
 
-export function signalList(signals, compact = false) {
+export function signalList(signals, compact = false, canLink = false) {
     if (!signals.length) return empty('سیگنال آزمایشی فعالی نیست', 'دادهٔ معتبر و شرایط راهبرد برای صدور بررسی می‌شوند.');
     return `<div class="list">${signals.map((signal) => {
         const asset = findAsset(signal.assetId);
@@ -103,12 +103,13 @@ export function signalList(signals, compact = false) {
         const decision = signal.decision === 'accepted' ? 'پذیرفته' : signal.decision === 'rejected' ? 'رد شده' : 'بدون تصمیم';
         return `<article class="signal-item">
             <div class="signal-line"><span>${status(signal.side === 'buy' ? 'خرید آزمایشی' : 'فروش آزمایشی', signal.side === 'buy' ? 'green' : 'amber')}</span><strong>${escape(asset?.symbol)}</strong>
-            <span class="hint">${solar(signal.issuedAt, true)}</span>${status(active ? decision : 'منقضی')}</div>
+            <span class="hint">${solar(signal.issuedAt, true)}</span>${status(decision)}${active ? '' : status('منقضی', 'amber')}</div>
             <p>${formatted(signal.quantity, 6)} ${escape(asset?.unit)} · پایانی ${formatted(signal.price, 4)} ریال · مبلغ مبنا ${money(new Decimal(signal.quantity).mul(signal.price))} تومان</p>
             ${compact ? '' : `<details><summary>جزئیات</summary><p>تقاطع میانگین ۲۰ و ۵۰ جلسه، افق کوتاه‌مدت. پایان اعتبار ${solar(signal.expiresAt, true)}.</p>
               <p>منبع <a href="${escape(signal.sourceUrl)}" target="_blank" rel="noopener noreferrer">${escape(signal.sourceTitle)}</a> · راهبرد <bdi>${escape(signal.strategy)}</bdi></p></details>
               <div class="inline-actions">${active ? action('accept', 'پذیرش', 'button subtle', signal.id) + action('reject', 'رد', 'button subtle', signal.id) : ''}
-              ${action('evaluate', 'ارزیابی بعد از صدور', 'text-button', signal.id)}</div>`}
+              ${action('evaluate', 'ارزیابی بعد از صدور', 'text-button', signal.id)}
+              ${canLink ? action('link-fill', 'ثبت اجرای معامله', 'text-button', signal.id) : ''}</div>`}
         </article>`;
     }).join('')}</div>`;
 }

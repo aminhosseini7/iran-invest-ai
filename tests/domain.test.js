@@ -4,7 +4,8 @@ import { Decimal } from '../src/domain/decimal.js';
 import { formatted, inputDay, jalaliInput, localTehranTime, marketDay } from '../src/domain/format.js';
 import { barFreshness, parseMarketCsv, sourceLink, valuePortfolio } from '../src/domain/market.js';
 import { emptyPortfolio, findAsset } from '../src/domain/model.js';
-import { evaluateTrial, rsi, movingAverage, testStrategy } from '../src/domain/research.js';
+import { checkChronologicalWindows, evaluateTrial, rsi, movingAverage, technicalSnapshot, testStrategy } from '../src/domain/research.js';
+import { fundamentalRatios } from '../src/domain/fundamental.js';
 import { ledgerSummary, localCommand, localPaperCheck, localSeries, localSnapshot, newWorkspace, recordEntry } from '../src/domain/workspace.js';
 import { parseBrent } from '../scripts/brent.mjs';
 
@@ -30,6 +31,7 @@ test('precise decimal math, currency display and Persian dates', () => {
     assert.equal(inputDay('۱۴۰۵/۰۹/۱۲'), '2026-12-03');
     assert.throws(() => inputDay('۱۴۰۵/۰۷/۳۱'), /معتبر نیست/);
     assert.equal(localTehranTime('2026-12-03T10:00'), '2026-12-03T06:30:00.000Z');
+    assert.equal(localTehranTime('2026-12-03T10:00:15'), '2026-12-03T06:30:15.000Z');
     assert.equal(marketDay(new Date('2026-12-02T22:42:00Z')), '2026-12-03');
 });
 
@@ -130,4 +132,37 @@ test('EIA reader retains dated positive close observations only', () => {
     const fixtures = '<tr><td class="B6">&nbsp;2026 Nov-30 to Dec- 4</td><td>12.01</td><td>13.01</td><td></td><td>14.01</td><td></td></tr>';
     assert.deepEqual(parseBrent(fixtures, '2026-12-02'), [['2026-11-30', '12.01'], ['2026-12-01', '13.01']]);
     assert.throws(() => parseBrent('<html>unavailable</html>'), /No price/);
+});
+
+test('technical metrics decline to infer OHLC and volume from close-only observations', () => {
+    const observed = bars(55);
+    const full = technicalSnapshot(observed);
+    assert.equal(full.low20, 95);
+    assert.equal(full.high20, 140);
+    assert.equal(full.volume20, 100000);
+    assert.ok(full.sma20 > full.sma50 && full.volatility20 > 0);
+    const reference = technicalSnapshot(observed.map(({ close }) => ({ close })));
+    assert.equal(reference.low20, null);
+    assert.equal(reference.volume20, null);
+    assert.equal(reference.sma20, full.sma20);
+});
+
+test('fundamental ratios require a compatible observation at or after publication', () => {
+    const equity = { eps: '20', book: '-30', nav: null, publishedDay: '2026-11-10', day: '2026-10-10' };
+    assert.deepEqual(fundamentalRatios({ ...equity, quote: { day: '2026-11-20', close: '100' } }), { pe: '5.0000', pb: null });
+    assert.deepEqual(fundamentalRatios({ ...equity, quote: { day: '2026-11-09', close: '100' } }), {});
+    const fund = { eps: null, book: null, nav: '100', publishedDay: '2026-11-12', day: '2026-11-11' };
+    assert.deepEqual(fundamentalRatios({ ...fund, quote: { day: '2026-11-11', close: '95' } }), { premium: '-5.0000' });
+    assert.equal(fundamentalRatios({ ...fund, quote: { day: '2026-11-12', close: '95' } }).premium, undefined);
+});
+
+test('three independent chronological backtests have no overlapping execution windows', () => {
+    const candles = bars(111);
+    const series = { sourceUrl: source, basis: 'raw', bars: candles };
+    const windows = checkChronologicalWindows(series, asset, assumptions, '100000', candles[50].day, candles[110].day);
+    assert.equal(windows.length, 3);
+    assert.equal(windows[0].from, candles[50].day);
+    assert.equal(windows[2].to, candles[110].day);
+    assert.ok(windows[0].to < windows[1].from && windows[1].to < windows[2].from);
+    assert.throws(() => checkChronologicalWindows(series, asset, assumptions, '100000', candles[70].day, candles[110].day), /۶۰/);
 });

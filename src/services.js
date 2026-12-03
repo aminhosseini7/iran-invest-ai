@@ -11,6 +11,12 @@ const messages = {
     INVALID_CASH_MOVEMENT: 'مبلغ گردش نقدی را بررسی کنید.',
     INVALID_NEWS_TIME: 'زمان انتشار خبر معتبر نیست.',
     INVALID_IMPORT: 'فایل و مشخصات منبع داده را بررسی کنید.',
+    INVALID_SIGNAL_FILL: 'زمان اجرا باید بعد از صدور سیگنال باشد.',
+    INVALID_FUNDAMENTAL: 'تاریخ‌ها، نوع گزارش و ارقام ثبت‌شده را بررسی کنید.',
+    INVALID_PUSH_ENDPOINT: 'سرویس اعلان این مرورگر پشتیبانی نمی‌شود.',
+    PUSH_NOT_READY: 'یک بار همگام‌سازی ابری را در سلامت سیستم اجرا کنید.',
+    PUSH_ENDPOINT_IN_USE: 'این اشتراک متعلق به حساب دیگر است. اعلان مرورگر را دوباره فعال کنید.',
+    TOO_MANY_DEVICES: 'سقف پنج مرورگر فعال پر شده است.',
     INVALID_NUMBER: 'یک مقدار عددی معتبر نیست.',
     SIGNAL_UNAVAILABLE: 'مهلت ثبت تصمیم برای این پیشنهاد گذشته است.',
     invalid_credentials: 'ایمیل یا گذرواژهٔ حساب برنامه نادرست است.',
@@ -101,8 +107,13 @@ export class CloudStore {
     async #token() {
         if (!this.#session) throw new Error('ابتدا وارد حساب برنامه شوید.');
         if (this.#session.expires_at * 1000 > Date.now() + 30_000) return this.#session.access_token;
-        this.#refresh ??= this.#post('/auth/v1/token?grant_type=refresh_token', { refresh_token: this.#session.refresh_token })
-            .then((session) => { this.#session = session; return session.access_token; })
+        const previous = this.#session;
+        this.#refresh ??= this.#post('/auth/v1/token?grant_type=refresh_token', { refresh_token: previous.refresh_token })
+            .then((session) => {
+                if (this.#session !== previous) throw new Error('ابتدا وارد حساب برنامه شوید.');
+                this.#session = session;
+                return session.access_token;
+            })
             .finally(() => { this.#refresh = null; });
         return this.#refresh;
     }

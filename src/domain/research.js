@@ -26,6 +26,23 @@ export function rsi(values, window = 14) {
     });
     return loss === 0 ? gain === 0 ? 50 : 100 : 100 - 100 / (1 + gain / loss);
 }
+export function technicalSnapshot(bars) {
+    const closes = bars.map(({ close }) => Number(close));
+    const recent = bars.slice(-20);
+    const liquid = recent.length === 20 && recent.every((bar) => bar.status === 'open' && bar.volume !== null && bar.volume !== undefined);
+    const ranges = recent.length === 20 && recent.every((bar) => bar.low && bar.high);
+    const changes = closes.slice(-21).flatMap((close, i, latest) => i > 0 && latest[i - 1] > 0 ? [close / latest[i - 1] - 1] : []);
+    const mean = changes.length ? changes.reduce((sum, value) => sum + value, 0) / changes.length : null;
+    return {
+        rsi14: rsi(closes),
+        sma20: movingAverage(closes, 20).at(-1) ?? null,
+        sma50: movingAverage(closes, 50).at(-1) ?? null,
+        low20: ranges ? Math.min(...recent.map((bar) => Number(bar.low))) : null,
+        high20: ranges ? Math.max(...recent.map((bar) => Number(bar.high))) : null,
+        volume20: liquid ? recent.reduce((sum, bar) => sum + Number(bar.volume), 0) / 20 : null,
+        volatility20: changes.length === 20 ? 100 * Math.sqrt(changes.reduce((sum, change) => sum + (change - mean) ** 2, 0) / 19) : null,
+    };
+}
 function canExecute(bar) {
     return bar.status === 'open' && !!bar.open && !!bar.high && !!bar.low && !!bar.openedAt && !!bar.volume && new Decimal(bar.volume).gt(0);
 }
@@ -115,8 +132,21 @@ export function newsTopic(title) {
     const normalized = title.normalize('NFKC').replace(/ي/g, 'ی').replace(/ك/g, 'ک').toLowerCase();
     if (/تحریم|sanction|ofac|embargo/.test(normalized)) return 'تحریم';
     if (/نرخ بهره|سیاست پولی|بانک مرکزی|federal reserve|interest rate|central bank/.test(normalized)) return 'سیاست پولی';
+    if (/جنگ|حمله|درگیری|تنش نظامی|military|airstrike/.test(normalized)) return 'تنش امنیتی';
+    if (/نفت|انرژی|گاز طبیعی|brent|crude|energy/.test(normalized)) return 'انرژی';
     if (/تعطیلی|توقف|اختلال|halt|closure|disruption/.test(normalized)) return 'اختلال';
     return 'خبر عمومی';
+}
+
+export function checkChronologicalWindows(series, asset, assumptions, capital, start, end) {
+    const days = series.bars.filter((bar) => bar.day >= start && bar.day <= end);
+    if (days.length < 60) throw new Error('آزمون دوره‌ای به حداقل ۶۰ مشاهده در بازهٔ انتخابی و ۵۰ مشاهده پیش از آن نیاز دارد.');
+    return Array.from({ length: 3 }, (_, i) => {
+        const from = days[Math.floor(days.length * i / 3)].day;
+        const to = days[Math.floor(days.length * (i + 1) / 3) - 1].day;
+        const result = testStrategy(series, asset, assumptions, capital, from, to);
+        return { from, to, net: result.net, benchmark: result.priceBenchmark, drawdown: result.drawdown, attempts: result.attempts, blocked: result.blocked };
+    });
 }
 
 export function evaluateTrial(signal, series) {

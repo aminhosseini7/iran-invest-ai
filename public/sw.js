@@ -21,3 +21,25 @@ self.addEventListener('fetch', (event) => {
         event.respondWith(caches.match(url.pathname).then((cached) => cached || fetch(req)));
     }
 });
+
+self.addEventListener('push', (event) => {
+    event.waitUntil(self.registration.showNotification('ایران اینوست', {
+        body: 'یک اعلان تازه در برنامه دارید.',
+        icon: '/icons/mark-192.png',
+        tag: 'iran-invest-inbox',
+    }));
+});
+
+self.addEventListener('notificationclick', (event) => {
+    event.notification.close();
+    const target = new URL('/#inbox', self.location.origin).href;
+    event.waitUntil((async () => {
+        const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+        const page = windows.find((client) => new URL(client.url).origin === self.location.origin);
+        if (page) {
+            const opened = await page.navigate(target);
+            if (opened) return opened.focus();
+        }
+        return self.clients.openWindow(target);
+    })());
+});

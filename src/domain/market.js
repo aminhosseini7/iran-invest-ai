@@ -167,3 +167,23 @@ export function valuePortfolio(portfolio, marks, today = marketDay()) {
         old
     };
 }
+
+export function portfolioRisk(portfolio, marks, assumptions, today = marketDay()) {
+    const value = valuePortfolio(portfolio, marks, today);
+    if (value.value === null || new Decimal(value.value).lte(0)) return null;
+    const total = new Decimal(value.value);
+    const byId = new Map(marks.map((mark) => [mark.assetId, mark]));
+    const shares = Object.entries(portfolio.positions).map(([assetId, position]) => ({
+        assetId,
+        share: new Decimal(position.quantity).mul(byId.get(assetId).bar.close).div(total).mul(100),
+    }));
+    const cash = new Decimal(portfolio.cash).div(total).mul(100);
+    const largest = shares.reduce((top, item) => !top || item.share.gt(top.share) ? item : top, null);
+    return {
+        cash: cash.toFixed(),
+        largest: largest ? { assetId: largest.assetId, share: largest.share.toFixed() } : null,
+        lowCash: assumptions ? cash.mul(100).lt(assumptions.reserveBps) : null,
+        excess: assumptions ? shares.filter(({ share }) => share.mul(100).gt(assumptions.allocationBps)).length : null,
+        old: value.old,
+    };
+}

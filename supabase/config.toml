@@ -1,0 +1,4 @@
+project_id = "iran-invest-ai"
+
+[functions.iran-invest-sync]
+verify_jwt = false

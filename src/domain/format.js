@@ -53,16 +53,18 @@ export function instrumentDateTime(text) {
     return new Date(text).toISOString();
 }
 export function localTehranTime(dateTime) {
-    if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(dateTime)) throw new Error('تاریخ و ساعت را کامل وارد کنید.');
+    if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/.test(dateTime)) throw new Error('تاریخ و ساعت را کامل وارد کنید.');
     const [day, time] = dateTime.split('T');
     if (!validDay(day)) throw new Error('تاریخ معتبر نیست.');
-    const asUtc = Date.parse(`${dateTime}:00Z`);
+    const fullTime = time.length === 5 ? time + ':00' : time;
+    const asUtc = Date.parse(day + 'T' + fullTime + 'Z');
     if (!Number.isFinite(asUtc)) throw new Error('ساعت معتبر نیست.');
     const options = {
         timeZone: 'Asia/Tehran',
         hourCycle: 'h23',
         hour: '2-digit',
-        minute: '2-digit'
+        minute: '2-digit',
+        second: '2-digit'
     };
     const formatter = new Intl.DateTimeFormat('en-GB', options);
     for (const offset of [
@@ -70,14 +72,14 @@ export function localTehranTime(dateTime) {
         270
     ]){
         const candidate = new Date(asUtc - offset * 60_000);
-        if (marketDay(candidate) === day && formatter.format(candidate) === time) return candidate.toISOString();
+        if (marketDay(candidate) === day && formatter.format(candidate) === fullTime) return candidate.toISOString();
     }
     throw new Error('این ساعت در تقویم آن روز تهران معتبر نیست.');
 }
-export const currentTehranInput = ()=>`${marketDay()}T${new Intl.DateTimeFormat('en-GB', {
+export const currentTehranInput = (seconds = false)=>`${marketDay()}T${new Intl.DateTimeFormat('en-GB', {
         timeZone: 'Asia/Tehran',
         hour: '2-digit',
-        minute: '2-digit',
+        minute: '2-digit', ...(seconds ? { second: '2-digit' } : {}),
         hourCycle: 'h23'
     }).format(new Date())}`;
 
